@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fflate@0.7.3/umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.3/howler.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; cursor: default; }
+        canvas { display: block; }
+        
+        #loading-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, #111 0%, #000 100%);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 300;
+        }
+        
+        #loading-screen.hidden {
+            display: none;
+        }
+        
+        .loading-spinner {
+            border: 4px solid rgba(0, 207, 207, 0.3);
+            border-top: 4px solid #00cfcf;
+            border-radius: 50%;
+            width: 60px;
+            height: 60px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 24px; height: 24px;
+            border: 2px solid rgba(0, 255, 255, 0.9);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none; z-index: 50;
+            transition: all 0.2s ease;
+        }
+        #crosshair::before {
+            content: ''; position: absolute; top: 50%; left: 50%;
+            width: 4px; height: 4px; background: cyan;
+            transform: translate(-50%, -50%); border-radius: 50%;
+        }
+        #damage-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, rgba(255,0,0,0) 40%, rgba(255,0,0,0.4) 100%);
+            pointer-events: none; display: none; z-index: 60;
+        }
+        #ui { position: absolute; bottom: 30px; left: 30px; color: white; pointer-events: none; z-index: 40; }
+        #menu {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, #111 0%, #000 100%);
+            display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 100;
+        }
+        .hud-card { background: rgba(0, 0, 0, 0.7); padding: 15px; border-radius: 8px; border-right: 5px solid #00cfcf; backdrop-filter: blur(5px); }
+        .death-screen { background: rgba(100, 0, 0, 0.9) !important; }
+        #score-display { position: absolute; top: 20px; right: 20px; font-size: 24px; color: cyan; }
+        #wave-display { position: absolute; top: 50px; right: 20px; font-size: 20px; color: white; }
+        #achievements-display { position: absolute; top: 90px; right: 20px; color: #FFD700; font-size: 16px; max-width: 300px; }
+        #weapon-inventory {
+            position: absolute; bottom: 20px; right: 20px; display: flex; gap: 10px;
+        }
+        .weapon-slot {
+            width: 50px; height: 50px; background: rgba(255, 255, 255, 0.1); border: 2px solid #333; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; transition: all 0.3s ease;
+        }
+        .weapon-slot.active {
+            width: 70px; height: 70px; border: 2px solid cyan; box-shadow: 0 0 10px cyan;
+        }
+        @keyframes slideIn {
+            from { transform: translateX(300px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        @keyframes slideOut {
+            from { transform: translateX(0); opacity: 1; }
+            to { transform: translateX(300px); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+    <div id="damage-overlay"></div>
+
+    <!-- Loading Screen -->
+    <div id="loading-screen">
+        <h1 class="text-5xl font-black text-cyan-500 mb-4">טוען את הדמות...</h1>
+        <div class="loading-spinner mb-4"></div>
+        <p class="text-gray-400 text-lg" id="loading-text">מכין את המשחק...</p>
+        <p class="text-gray-600 text-sm mt-4" id="debug-text"></p>
+    </div>
+
+    <!-- תפריט -->
+    <div id="menu">
+        <h1 id="menu-title" class="text-7xl font-black text-cyan-500 mb-2">TACTICAL STRIKE-BACK</h1>
+        <p class="text-gray-400 mb-10 text-xl">Third Person | אנימציות מלאות</p>
+        <button id="start-btn" class="px-12 py-5 bg-cyan-600 hover:bg-cyan-500 text-white font-black rounded-full transition-all transform hover:scale-110">
+            התחל משימה
+        </button>
+        <div id="stats" class="mt-8 text-gray-300 text-lg hidden">
+            <p>ניקוד: <span id="final-score">0</span></p>
+            <p>גל: <span id="final-wave">1</span></p>
+            <p>אויבים: <span id="final-kills">0</span></p>
+        </div>
+        <div class="mt-12 grid grid-cols-2 gap-8 text-gray-500 text-sm">
+            <div class="text-left">WASD - תנועה<br>SHIFT - ריצה<br>SPACE - קפיצה</div>
+            <div class="text-right">עכבר - סיבוב וירי<br>1-4 - החלפת נשק<br>CTRL - שפיפה</div>
+        </div>
+    </div>
+
+    <!-- HUD -->
+    <div id="crosshair"></div>
+    <div id="ui" class="hidden">
+        <div class="hud-card mb-4">
+            <div class="text-[10px] uppercase tracking-tighter opacity-60">מצב מיגון שחקן</div>
+            <div class="w-72 h-3 bg-gray-900 rounded-full mt-2 overflow-hidden border border-gray-700">
+                <div id="health-bar" class="h-full bg-cyan-500 transition-all duration-300" style="width: 100%;"></div>
+            </div>
+        </div>
+        <div class="hud-card flex items-center gap-10">
+            <div class="text-right">
+                <div id="weapon-name" class="text-3xl font-black italic text-white uppercase">ASSAULT RIFLE</div>
+                <div id="enemy-health-label" class="text-[10px] text-red-400">אויבים: 0</div>
+            </div>
+            <div class="border-r border-gray-700 h-10"></div>
+            <div>
+                <div id="ammo-count" class="text-5xl font-mono font-black text-cyan-400">150<span class="text-xl text-white opacity-40">/150</span></div>
+                <div id="reload-indicator" class="text-xs text-yellow-400 font-bold hidden">טוען מחדש...</div>
+            </div>
+        </div>
+    </div>
+    <div id="score-display">ניקוד: 0</div>
+    <div id="wave-display">גל: 1</div>
+    <div id="achievements-display"></div>
+    <div id="weapon-inventory">
+        <div class="weapon-slot active">AR</div>
+        <div class="weapon-slot">SN</div>
+        <div class="weapon-slot">SG</div>
+        <div class="weapon-slot">SMG</div>
+    </div>
+
+    <script>
+        // ============================================
+        // 📁 קבצי GLB - תמלא את השמות המדויקים שלך כאן!
+        // ============================================
+        
+        // קובץ הדמות הצבעונית (ממנו נעתיק צבעים)
+        const CHARACTER_SOURCE = '69512f74df527aeb8469f1fe__1_.glb'; // <-- שם הקובץ שלך!
+        
+        // 16 קבצי האנימציות - כל נשק עם 4 אנימציות
+        const ANIMATION_FILES = {
+            // Assault Rifle (AR) - תיקון: עקביות בשמות
+            'ar_idle': 'ar-idle.glb',       
+            'ar_shoot': 'ar-shoot.glb',
+            'ar_walk': 'ar-walk.glb',
+            'ar_run': 'ar-run.glb',
+            
+            // sniper
+            'sniper_idle': 'sniper-idle.glb',
+            'sniper_shoot': 'sniper-shoot.glb',
+            'sniper_walk': 'sniper-walk.glb',
+            'sniper_run': 'sniper-run.glb',
+            
+            // shotgun
+            'shotgun_idle': 'shotgun-idle.glb',
+            'shotgun_shoot': 'shotgun-shoot.glb',
+            'shotgun_walk': 'shotgun-walk.glb',
+            'shotgun_run': 'shotgun-run.glb',
+            
+            // smg
+            'smg_idle': 'smg-idle.glb',
+            'smg_shoot': 'smg-shoot.glb',
+            'smg_walk': 'smg-walk.glb',
+            'smg_run': 'smg-run.glb'
+        };
+
+        // ============================================
+        // מערכת משחק - כמו קודם
+        // ============================================
+        let scene, camera, renderer, player, mixer;
+        let clock = new THREE.Clock();
+        let gameActive = false;
+        let enemies = [], bullets = [], covers = [], trees = [];
+        let playerHealth = 150, score = 0, wave = 1, kills = 0;
+        let velocity = { y: 0 };
+        let pitch = 0, yaw = 0;
+        let moveState = { forward: false, backward: false, left: false, right: false, sprinting: false, jumping: false, crouching: false };
+        let jumpCount = 0;
+        let currentWepIdx = 0;
+        let lastDamageTime = 0;
+        const healthRegenDelay = 5000;
+        const healthRegenRate = 15;
+
+        const weapons = [
+            { name: 'ASSAULT RIFLE', ammo: 150, maxAmmo: 150, damage: 25, fireRate: 120, spread: 0.01, prefix: 'ar' },
+            { name: 'SNIPER RIFLE', ammo: 30, maxAmmo: 30, damage: 80, fireRate: 800, spread: 0.001, prefix: 'sniper' },
+            { name: 'SHOTGUN', ammo: 40, maxAmmo: 40, damage: 15, fireRate: 600, spread: 0.08, pellets: 8, prefix: 'shotgun' },
+            { name: 'SMG', ammo: 200, maxAmmo: 200, damage: 18, fireRate: 70, spread: 0.03, prefix: 'smg' }
+        ];
+
+        // ============================================
+        // מערכת צלילים - כמו קודם
+        // ============================================
+        const sounds = {
+
+            actionBg: new Howl({ src: ['action-bg.mp3'], loop: true, volume: 0.4 }),
+            footsteps: new Howl({ src: ['footsteps.mp3'], loop: true, volume: 0.2 }),
+            running: new Howl({ src: ['running.mp3'], loop: true, volume: 0.25 }),
+            rifleShot: new Howl({ src: ['rifle-shot.mp3'], volume: 0.4 }),
+            sniperShot: new Howl({ src: ['sniper-shot.mp3'], volume: 0.5 }),
+            shotgunShot: new Howl({ src: ['shotgun-shot.mp3'], volume: 0.6 }),
+            smgShot: new Howl({ src: ['smg-shot.mp3'], volume: 0.35 }),
+            hit: new Howl({ src: ['hit.mp3'], volume: 0.5 }),
+            death: new Howl({ src: ['death.mp3'], volume: 0.6 }),
+        };
+
+        // ============================================
+        // 🎨 מערכת אנימציות חדשה (GLB)
+        // ============================================
+        let loadedAnimations = {}; // כל 16 ה-GLB טעונים כאן
+        let characterColorSource = null; // הדמות הצבעונית
+        let currentAnimationModel = null; // המודל הנוכחי שמוצג
+        let currentAction = null;
+        let currentAnimationName = '';
+
+        // GLTFLoader
+        const gltfLoader = new THREE.GLTFLoader();
+
+        // ============================================
+        // פונקציה: טעינת כל ה-GLB
+        // ============================================
+        async function loadAllAnimations() {
+            updateLoadingText('טוען דמות צבעונית...');
+            
+            try {
+                // 1. טוען את הדמות הצבעונית (למקור צבעים)
+                characterColorSource = await loadGLB(CHARACTER_SOURCE);
+                console.log('✅ דמות צבעונית נטענה:', characterColorSource);
+                
+                // 2. טוען את כל 16 קבצי האנימציות
+                let count = 0;
+                const total = Object.keys(ANIMATION_FILES).length;
+                
+                for (let [key, filename] of Object.entries(ANIMATION_FILES)) {
+                    count++;
+                    updateLoadingText(`טוען אנימציה ${count}/${total}: ${key}...`);
+                    
+                    const gltf = await loadGLB(filename);
+                    loadedAnimations[key] = gltf;
+                    
+                    console.log(`✅ אנימציה ${key} נטענה:`, gltf);
+                }
+                
+                console.log('🎉 כל האנימציות נטענו!', loadedAnimations);
+                updateLoadingText('מעתיק צבעים...');
+                
+                // 3. מעתיק צבעים מהדמות הצבעונית לכל האנימציות
+                applyColorsToAllAnimations();
+                
+                updateLoadingText('מוכן!');
+                return true;
+                
+            } catch (error) {
+                console.error('❌ שגיאה בטעינה:', error);
+                updateLoadingText('שגיאה: ' + error.message);
+                return false;
+            }
+        }
+
+        // פונקציה עזר: טעינת GLB בודד
+        function loadGLB(filename) {
+            return new Promise((resolve, reject) => {
+                gltfLoader.load(
+                    filename,
+                    (gltf) => resolve(gltf),
+                    (progress) => {
+                        const percent = Math.round((progress.loaded / progress.total) * 100);
+                        console.log(`📦 ${filename}: ${percent}%`);
+                    },
+                    (error) => reject(error)
+                );
+            });
+        }
+
+        // ============================================
+        // 🎨 פונקציה: העתקת צבעים לכל האנימציות
+        // ============================================
+        function applyColorsToAllAnimations() {
+            if (!characterColorSource) {
+                console.error('❌ אין דמות צבעונית!');
+                return;
+            }
+            
+            // יוצר מפה של Materials מהדמות הצבעונית
+            const colorMaterialsMap = new Map();
+            
+            characterColorSource.scene.traverse((child) => {
+                if (child.isMesh && child.material) {
+                    const materialName = child.material.name || child.name;
+                    colorMaterialsMap.set(materialName, child.material.clone());
+                    console.log(`📌 חומר נמצא: ${materialName}`, child.material);
+                }
+            });
+            
+            console.log('🎨 מפת חומרים:', colorMaterialsMap);
+            
+            // מעתיק את הצבעים לכל אנימציה
+            for (let [animKey, gltf] of Object.entries(loadedAnimations)) {
+                console.log(`🖌️ מעתיק צבעים ל-${animKey}...`);
+                
+                gltf.scene.traverse((child) => {
+                    if (child.isMesh && child.material) {
+                        const materialName = child.material.name || child.name;
+                        
+                        // בודק אם זה לא נשק (נשקים כבר צבועים)
+                        const isWeapon = materialName.toLowerCase().includes('weapon') || 
+                                       materialName.toLowerCase().includes('gun') ||
+                                       materialName.toLowerCase().includes('rifle') ||
+                                       materialName.toLowerCase().includes('sniper') ||
+                                       materialName.toLowerCase().includes('shotgun') ||
+                                       materialName.toLowerCase().includes('smg');
+                        
+                        if (!isWeapon && colorMaterialsMap.has(materialName)) {
+                            // מעתיק את החומר הצבעוני
+                            child.material = colorMaterialsMap.get(materialName).clone();
+                            console.log(`  ✓ צבע הוחל על ${child.name}`);
+                        } else if (!isWeapon) {
+                            console.log(`  ⚠️ לא נמצא צבע עבור ${materialName}`);
+                        }
+                    }
+                });
+            }
+            
+            console.log('✅ צביעה הושלמה!');
+        }
+
+        // ============================================
+        // פונקציה: החלפת אנימציה
+        // ============================================
+        function switchAnimation(animationKey) {
+            if (!loadedAnimations[animationKey]) {
+                console.warn(`⚠️ אנימציה ${animationKey} לא קיימת!`);
+                return;
+            }
+            
+            console.log(`🎬 מחליף אנימציה ל-${animationKey}`);
+            
+            // מסיר את המודל הקודם
+            if (currentAnimationModel) {
+                player.remove(currentAnimationModel);
+            }
+            
+            // מוסיף את המודל החדש
+            const gltf = loadedAnimations[animationKey];
+            currentAnimationModel = gltf.scene.clone();
+            
+            // מסיר Root Motion (נטרול תזוזת עצמות)
+            currentAnimationModel.traverse((child) => {
+                if (child.isBone && (child.name.toLowerCase().includes('hips') || 
+                                    child.name.toLowerCase().includes('root'))) {
+                    child.position.x = 0;
+                    child.position.z = 0;
+                }
+            });
+            
+            player.add(currentAnimationModel);
+            
+            // מגדיר את ה-Mixer והאנימציה
+            if (gltf.animations && gltf.animations.length > 0) {
+                mixer = new THREE.AnimationMixer(currentAnimationModel);
+                currentAction = mixer.clipAction(gltf.animations[0]);
+                currentAction.play();
+                currentAnimationName = animationKey;
+                
+                console.log(`✅ אנימציה ${animationKey} מתנגנת!`);
+            } else {
+                console.warn(`⚠️ אין אנימציות ב-${animationKey}`);
+            }
+        }
+
+        // ============================================
+        // פונקציה: עדכון אנימציה לפי מצב השחקן
+        // ============================================
+        function updatePlayerAnimation() {
+            if (!gameActive || !currentAnimationModel) return;
+            
+            const weapon = weapons[currentWepIdx];
+            const weaponPrefix = weapon.prefix; // 'ar', 'sniper', 'shotgun', 'smg'
+            
+            let targetAnim = '';
+            
+            // בחירת אנימציה
+            if (moveState.shooting) {
+                targetAnim = `${weaponPrefix}_shoot`;
+            } else if (moveState.sprinting) {
+                targetAnim = `${weaponPrefix}_run`;
+            } else if (moveState.forward || moveState.backward || moveState.left || moveState.right) {
+                targetAnim = `${weaponPrefix}_walk`;
+            } else {
+                targetAnim = `${weaponPrefix}_idle`;
+            }
+            
+            // מחליף רק אם שונה
+            if (targetAnim !== currentAnimationName) {
+                switchAnimation(targetAnim);
+            }
+        }
+
+        // ============================================
+        // אתחול המשחק
+        // ============================================
+        async function initGame() {
+            updateLoadingText('מתחיל טעינה...');
+            
+            // טוען את כל האנימציות
+            const success = await loadAllAnimations();
+            
+            if (!success) {
+                updateLoadingText('נכשל - בדוק את הקונסול');
+                return;
+            }
+            
+            // יוצר סצנה
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x87CEEB, 10, 200);
+            
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            // תאורה
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            
+            const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            sunLight.position.set(50, 100, 50);
+            sunLight.castShadow = true;
+            sunLight.shadow.camera.left = -100;
+            sunLight.shadow.camera.right = 100;
+            sunLight.shadow.camera.top = 100;
+            sunLight.shadow.camera.bottom = -100;
+            sunLight.shadow.camera.near = 0.1;
+            sunLight.shadow.camera.far = 200;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            scene.add(sunLight);
+
+            // שחקן (Group ריק שיחזיק את האנימציות)
+            player = new THREE.Group();
+            player.position.set(0, 1.7, 0);
+            scene.add(player);
+            
+            // מתחיל עם אנימציית AR Idle
+            switchAnimation('ar_idle');
+
+            // רצפה
+            const groundGeo = new THREE.PlaneGeometry(300, 300, 100, 100);
+            const vertices = groundGeo.attributes.position.array;
+            for (let i = 0; i < vertices.length; i += 3) {
+                vertices[i + 2] = Math.sin(vertices[i] * 0.05) * 2 + Math.cos(vertices[i + 1] * 0.05) * 2;
+            }
+            groundGeo.computeVertexNormals();
+            const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ color: 0x4a7c59, roughness: 0.9 }));
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // כיסויים ועצים
+            createCovers();
+            createTrees();
+
+            // UI
+            document.getElementById('loading-screen').classList.add('hidden');
+            document.getElementById('menu').style.display = 'flex';
+            sounds.menuBg.play();
+
+            // אירועים
+            document.getElementById('start-btn').addEventListener('click', startGame);
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mousedown', onMouseDown);
+            document.addEventListener('mouseup', onMouseUp);
+            document.addEventListener('pointerlockchange', () => {
+                if (!document.pointerLockElement && gameActive) {
+                    gameActive = false;
+                    document.getElementById('menu').style.display = 'flex';
+                }
+            });
+
+            console.log('🎮 משחק מוכן!');
+        }
+
+        function updateLoadingText(text) {
+            document.getElementById('loading-text').innerText = text;
+        }
+
+        function startGame() {
+            document.body.requestPointerLock();
+            gameActive = true;
+            playerHealth = 150;
+            score = 0;
+            wave = 1;
+            kills = 0;
+            currentWepIdx = 0;
+            
+            weapons.forEach(w => w.ammo = w.maxAmmo);
+            
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('ui').classList.remove('hidden');
+            
+            sounds.menuBg.stop();
+            sounds.actionBg.play();
+            
+            spawnWave();
+            updateUI();
+            animate();
+        }
+
+        function getTerrainHeight(x, z) {
+            return Math.sin(x * 0.05) * 2 + Math.cos(z * 0.05) * 2;
+        }
+
+        function createCovers() {
+            for (let i = 0; i < 15; i++) {
+                const x = (Math.random() - 0.5) * 80;
+                const z = (Math.random() - 0.5) * 80;
+                const cover = new THREE.Mesh(
+                    new THREE.BoxGeometry(3, 1.5, 0.4),
+                    new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 0.9 })
+                );
+                cover.position.set(x, getTerrainHeight(x, z) + 0.75, z);
+                cover.castShadow = true;
+                cover.receiveShadow = true;
+                scene.add(cover);
+                covers.push(cover);
+            }
+        }
+
+        function createTrees() {
+            for (let i = 0; i < 25; i++) {
+                const x = (Math.random() - 0.5) * 100;
+                const z = (Math.random() - 0.5) * 100;
+                const trunk = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.3, 0.4, 4, 8),
+                    new THREE.MeshStandardMaterial({ color: 0x4a3728 })
+                );
+                trunk.position.set(x, getTerrainHeight(x, z) + 2, z);
+                trunk.castShadow = true;
+                scene.add(trunk);
+                
+                const leaves = new THREE.Mesh(
+                    new THREE.SphereGeometry(2, 8, 8),
+                    new THREE.MeshStandardMaterial({ color: 0x2d5016 })
+                );
+                leaves.position.set(x, getTerrainHeight(x, z) + 5, z);
+                leaves.castShadow = true;
+                scene.add(leaves);
+                
+                trees.push({ position: trunk.position });
+            }
+        }
+
+        function spawnWave() {
+            const count = 3 + wave * 2;
+            for (let i = 0; i < count; i++) {
+                setTimeout(() => spawnEnemy(), i * 800);
+            }
+        }
+
+        function spawnEnemy() {
+            const angle = Math.random() * Math.PI * 2;
+            const distance = 40 + Math.random() * 20;
+            const x = Math.cos(angle) * distance;
+            const z = Math.sin(angle) * distance;
+            
+            const enemy = new THREE.Mesh(
+                new THREE.BoxGeometry(1, 2, 0.5),
+                new THREE.MeshStandardMaterial({ color: 0xff0000 })
+            );
+            enemy.position.set(x, getTerrainHeight(x, z) + 1, z);
+            enemy.castShadow = true;
+            enemy.userData = { health: 100, lastFire: 0 };
+            scene.add(enemy);
+            enemies.push(enemy);
+        }
+
+        function onKeyDown(e) {
+            if (e.key === 'w' || e.key === 'W') moveState.forward = true;
+            if (e.key === 's' || e.key === 'S') moveState.backward = true;
+            if (e.key === 'a' || e.key === 'A') moveState.left = true;
+            if (e.key === 'd' || e.key === 'D') moveState.right = true;
+            if (e.key === 'Shift') moveState.sprinting = true;
+            if (e.key === 'Control') moveState.crouching = true;
+            if (e.key === ' ' && jumpCount < 1) {
+                velocity.y = 0.15;
+                jumpCount++;
+            }
+            if (e.key >= '1' && e.key <= '4') {
+                currentWepIdx = parseInt(e.key) - 1;
+                updateUI();
+                updateWeaponSlots();
+            }
+        }
+
+        function onKeyUp(e) {
+            if (e.key === 'w' || e.key === 'W') moveState.forward = false;
+            if (e.key === 's' || e.key === 'S') moveState.backward = false;
+            if (e.key === 'a' || e.key === 'A') moveState.left = false;
+            if (e.key === 'd' || e.key === 'D') moveState.right = false;
+            if (e.key === 'Shift') moveState.sprinting = false;
+            if (e.key === 'Control') moveState.crouching = false;
+        }
+
+        function onMouseMove(e) {
+            if (!gameActive) return;
+            yaw -= e.movementX * 0.002;
+            pitch -= e.movementY * 0.002;
+            pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch));
+            player.rotation.y = yaw;
+        }
+
+        function onMouseDown(e) {
+            if (!gameActive || e.button !== 0) return;
+            moveState.shooting = true;
+            shootInterval = setInterval(shoot, weapons[currentWepIdx].fireRate);
+            shoot();
+        }
+
+        function onMouseUp(e) {
+            if (e.button === 0) {
+                moveState.shooting = false;
+                clearInterval(shootInterval);
+            }
+        }
+
+        let shootInterval;
+
+        function shoot() {
+            const weapon = weapons[currentWepIdx];
+            if (weapon.ammo <= 0) return;
+            
+            weapon.ammo--;
+            updateUI();
+            
+            const pellets = weapon.pellets || 1;
+            for (let i = 0; i < pellets; i++) {
+                const direction = new THREE.Vector3(0, 0, -1);
+                direction.applyQuaternion(player.quaternion);
+                direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), (Math.random() - 0.5) * weapon.spread);
+                direction.applyAxisAngle(new THREE.Vector3(1, 0, 0), (Math.random() - 0.5) * weapon.spread + pitch);
+                
+                const bullet = { position: camera.position.clone(), direction: direction, damage: weapon.damage };
+                bullets.push(bullet);
+            }
+            
+            if (currentWepIdx === 0) sounds.rifleShot.play();
+            else if (currentWepIdx === 1) sounds.sniperShot.play();
+            else if (currentWepIdx === 2) sounds.shotgunShot.play();
+            else sounds.smgShot.play();
+            
+            document.getElementById('crosshair').style.transform = 'translate(-50%, -50%) scale(1.3)';
+            setTimeout(() => document.getElementById('crosshair').style.transform = 'translate(-50%, -50%) scale(1)', 100);
+        }
+
+        function updateWeaponSlots() {
+            const slots = document.querySelectorAll('.weapon-slot');
+            slots.forEach((slot, i) => {
+                slot.classList.toggle('active', i === currentWepIdx);
+            });
+        }
+
+        function playerTakeDamage(amount) {
+            playerHealth -= amount;
+            lastDamageTime = Date.now();
+            document.getElementById('damage-overlay').style.display = 'block';
+            setTimeout(() => document.getElementById('damage-overlay').style.display = 'none', 100);
+            sounds.hit.play();
+            updateUI();
+            
+            if (playerHealth <= 0) {
+                playerHealth = 0;
+                gameActive = false;
+                document.exitPointerLock();
+                sounds.actionBg.stop();
+                sounds.death.play();
+                document.getElementById('menu-title').innerText = "משימה נכשלה!";
+                document.getElementById('menu-title').classList.add('text-red-500');
+                document.getElementById('menu').classList.add('death-screen');
+                document.getElementById('menu').style.display = 'flex';
+                document.getElementById('stats').classList.remove('hidden');
+                document.getElementById('final-score').innerText = score;
+                document.getElementById('final-wave').innerText = wave;
+                document.getElementById('final-kills').innerText = kills;
+            }
+        }
+
+        function updateUI() {
+            document.getElementById('health-bar').style.width = (playerHealth / 150 * 100) + "%";
+            document.getElementById('weapon-name').innerText = weapons[currentWepIdx].name;
+            document.getElementById('ammo-count').innerHTML = `${weapons[currentWepIdx].ammo}<span class="text-xl text-white opacity-40">/${weapons[currentWepIdx].maxAmmo}</span>`;
+            document.getElementById('enemy-health-label').innerText = `אויבים: ${enemies.length}`;
+            document.getElementById('score-display').innerText = `ניקוד: ${score}`;
+            document.getElementById('wave-display').innerText = `גל: ${wave}`;
+        }
+
+        function updateAI() {
+            if (!gameActive) return;
+            const now = Date.now();
+            
+            enemies.forEach(enemy => {
+                const dist = enemy.position.distanceTo(player.position);
+                if (dist > 20) {
+                    const dir = new THREE.Vector3().subVectors(player.position, enemy.position).normalize();
+                    enemy.position.addScaledVector(dir, 0.06);
+                } else if (dist < 12) {
+                    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(enemy.quaternion);
+                    enemy.position.addScaledVector(right, Math.sin(now * 0.004) * 0.1);
+                }
+                enemy.lookAt(player.position.x, 1, player.position.z);
+                if (dist < 30 && now - enemy.userData.lastFire > 1500) {
+                    enemy.userData.lastFire = now;
+                    if (Math.random() < 0.4) playerTakeDamage(Math.floor(Math.random() * 4) + 5);
+                }
+            });
+        }
+
+        function animate() {
+            if (!gameActive) return;
+            requestAnimationFrame(animate);
+
+            const delta = clock.getDelta();
+            const now = Date.now();
+            
+            // עדכון Mixer
+            if (mixer) {
+                mixer.update(delta);
+            }
+            
+            // רגנרציה
+            if (playerHealth < 150 && now - lastDamageTime > healthRegenDelay) {
+                playerHealth = Math.min(150, playerHealth + healthRegenRate * delta);
+                updateUI();
+            }
+            
+            // תנועה
+            const speed = (moveState.sprinting ? 0.18 : 0.1) * (moveState.crouching ? 0.5 : 1);
+            const direction = new THREE.Vector3();
+            if (moveState.forward) direction.z -= 1;
+            if (moveState.backward) direction.z += 1;
+            if (moveState.left) direction.x -= 1;
+            if (moveState.right) direction.x += 1;
+
+            direction.normalize().applyQuaternion(player.quaternion);
+            
+            const newPosition = player.position.clone().addScaledVector(direction, speed);
+            let canMove = true;
+            
+            for (let cover of covers) {
+                if (new THREE.Vector2(newPosition.x - cover.position.x, newPosition.z - cover.position.z).length() < 2) {
+                    canMove = false;
+                    break;
+                }
+            }
+            
+            for (let tree of trees) {
+                if (new THREE.Vector2(newPosition.x - tree.position.x, newPosition.z - tree.position.z).length() < 1.5) {
+                    canMove = false;
+                    break;
+                }
+            }
+            
+            if (canMove) player.position.copy(newPosition);
+
+            // גרביטציה
+            const terrainHeight = getTerrainHeight(player.position.x, player.position.z);
+            const targetY = terrainHeight + 1.7;
+            
+            player.position.y += velocity.y;
+            if (player.position.y > targetY) {
+                velocity.y -= 0.008;
+            } else {
+                player.position.y = targetY;
+                velocity.y = 0;
+                jumpCount = 0;
+            }
+
+            // עדכון אנימציה
+            updatePlayerAnimation();
+
+            // מצלמה
+            if (currentAnimationModel) {
+                const cameraRotation = new THREE.Quaternion();
+                cameraRotation.setFromEuler(new THREE.Euler(pitch, player.rotation.y, 0, 'YXZ'));
+                
+                const relativeOffset = new THREE.Vector3(0.8, 0.6, 3.5);
+                relativeOffset.applyQuaternion(cameraRotation);
+                
+                const targetCameraPos = player.position.clone().add(new THREE.Vector3(0, 1.6, 0)).add(relativeOffset);
+                camera.position.copy(targetCameraPos);
+
+                const lookAtDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cameraRotation);
+                camera.lookAt(camera.position.clone().add(lookAtDir));
+            }
+            
+            // צלילים
+            const moving = direction.length() > 0;
+            if (moving) {
+                if (moveState.sprinting) {
+                    if (!sounds.running.playing()) {
+                        sounds.footsteps.stop();
+                        sounds.running.play();
+                    }
+                } else {
+                    if (!sounds.footsteps.playing()) {
+                        sounds.running.stop();
+                        sounds.footsteps.play();
+                    }
+                }
+            } else {
+                sounds.footsteps.stop();
+                sounds.running.stop();
+            }
+
+            // קליעים ואויבים
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.position.addScaledVector(b.direction, 2);
+                
+                let hit = false;
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    if (b.position.distanceTo(enemies[j].position) < 1) {
+                        enemies[j].userData.health -= b.damage;
+                        if (enemies[j].userData.health <= 0) {
+                            scene.remove(enemies[j]);
+                            enemies.splice(j, 1);
+                            score += 100;
+                            kills++;
+                            updateUI();
+                        }
+                        hit = true;
+                        break;
+                    }
+                }
+                
+                if (hit || b.position.distanceTo(player.position) > 100) {
+                    bullets.splice(i, 1);
+                }
+            }
+
+            if (enemies.length === 0 && gameActive) {
+                wave++;
+                sounds.waveComplete.play();
+                spawnWave();
+            }
+
+            updateAI();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        initGame();
+    </script>
+</body>
+</html>
